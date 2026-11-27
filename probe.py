@@ -1,52 +1,41 @@
 
 import requests
 import re
-import json
 from html.parser import HTMLParser
 
 URL = "https://www.hk01.com/即時中國/60415163/殲-15首降遼寧艦14周年-航母著艦到底有多難"
 
-headers = {
-    "User-Agent": "Mozilla/5.0",
-    "Accept": "text/html,application/xhtml+xml",
-}
-
-r = requests.get(URL, headers=headers, timeout=30)
+r = requests.get(
+    URL,
+    headers={"User-Agent": "Mozilla/5.0"},
+    timeout=30,
+)
 r.raise_for_status()
-
 html = r.text
 
-print("HTTP状态:", r.status_code)
 print("网页长度:", len(html))
 
-print("\n========== 网页摘要字段 ==========")
+class MetaParser(HTMLParser):
+    def handle_starttag(self, tag, attrs):
+        if tag == "meta":
+            a = dict(attrs)
+            if a.get("name") in ("description", "twitter:description") or a.get("property") in ("og:description",):
+                print("\nMETA:", a)
 
-patterns = [
-    r'<meta[^>]+(?:name|property)=["\']description["\'][^>]+content=["\'](.*?)["\']',
-    r'<meta[^>]+content=["\'](.*?)["\'][^>]+(?:name|property)=["\']description["\']',
-    r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\'](.*?)["\']',
-    r'"description"\s*:\s*"([^"]{20,1000})"',
-    r'"articleBody"\s*:\s*"([^"]{20,3000})"',
+parser = MetaParser()
+parser.feed(html)
+
+keywords = [
+    "11月23日是中國自主研製",
+    "殲-15艦載機成功著艦14周年",
 ]
 
-for pattern in patterns:
-    matches = re.findall(pattern, html, re.I | re.S)
-    for value in matches[:5]:
-        print("\n", value[:1200])
+for word in keywords:
+    print("\n========== 搜索:", word, "==========")
+    positions = [m.start() for m in re.finditer(re.escape(word), html)]
 
-print("\n========== JSON-LD ==========")
+    print("出现次数:", len(positions))
 
-scripts = re.findall(
-    r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
-    html,
-    re.I | re.S,
-)
-
-for script in scripts[:3]:
-    print(script[:5000])
-
-print("\n========== 正文关键词位置 ==========")
-
-for word in ["articleBody", "description", "content"]:
-    positions = [m.start() for m in re.finditer(word, html, re.I)]
-    print(word, "出现次数:", len(positions))
+    for pos in positions[:3]:
+        print("\n--- 网页源码上下文 ---")
+        print(html[max(0, pos-1200):pos+2500])
