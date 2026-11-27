@@ -24,8 +24,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Generate RSS
-        run: python main.py
+      - name: Probe HK01 channels
+        run: python probe.py
 
       - name: Commit RSS feed
         run: |
