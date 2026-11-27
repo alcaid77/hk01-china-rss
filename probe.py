@@ -1,61 +1,52 @@
 
 import requests
+import re
 import json
+from html.parser import HTMLParser
 
-BASE = "https://web-data.api.hk01.com/v2/feed/category/"
+URL = "https://www.hk01.com/即時中國/60415163/殲-15首降遼寧艦14周年-航母著艦到底有多難"
 
-CATEGORIES = {
-    "即时中国": (364, "即時中國"),
-    "大国小事": (366, "大國小事"),
-    "台湾新闻": (367, "台灣新聞"),
-    "艺文中国": (369, "藝文中國"),
-    "中国观察": (458, "中國觀察"),
-}
-
-HEADERS = {
+headers = {
     "User-Agent": "Mozilla/5.0",
-    "Accept": "application/json",
+    "Accept": "text/html,application/xhtml+xml",
 }
 
-for name, (cid, expected) in CATEGORIES.items():
-    print("\n" + "=" * 60)
-    print(f"栏目: {name} | ID: {cid}")
+r = requests.get(URL, headers=headers, timeout=30)
+r.raise_for_status()
 
-    try:
-        r = requests.get(
-            f"{BASE}{cid}?bucketId=00000",
-            headers=HEADERS,
-            timeout=25,
-        )
-        r.raise_for_status()
-        data = r.json()
+html = r.text
 
-        items = data.get("items", [])
-        article = None
+print("HTTP状态:", r.status_code)
+print("网页长度:", len(html))
 
-        for entry in items:
-            a = entry.get("data", entry)
-            if a.get("mainCategory") == expected:
-                article = a
-                break
+print("\n========== 网页摘要字段 ==========")
 
-        if not article:
-            print("没有找到符合分类的文章")
-            continue
+patterns = [
+    r'<meta[^>]+(?:name|property)=["\']description["\'][^>]+content=["\'](.*?)["\']',
+    r'<meta[^>]+content=["\'](.*?)["\'][^>]+(?:name|property)=["\']description["\']',
+    r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\'](.*?)["\']',
+    r'"description"\s*:\s*"([^"]{20,1000})"',
+    r'"articleBody"\s*:\s*"([^"]{20,3000})"',
+]
 
-        print("\n文章标题:", article.get("title"))
-        print("\n字段总览:")
+for pattern in patterns:
+    matches = re.findall(pattern, html, re.I | re.S)
+    for value in matches[:5]:
+        print("\n", value[:1200])
 
-        for key, value in article.items():
-            if isinstance(value, (dict, list)):
-                output = json.dumps(
-                    value, ensure_ascii=False, default=str
-                )
-            else:
-                output = str(value)
+print("\n========== JSON-LD ==========")
 
-            print(f"\n[{key}]")
-            print(output[:1200])
+scripts = re.findall(
+    r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+    html,
+    re.I | re.S,
+)
 
-    except Exception as e:
-        print("错误:", repr(e))
+for script in scripts[:3]:
+    print(script[:5000])
+
+print("\n========== 正文关键词位置 ==========")
+
+for word in ["articleBody", "description", "content"]:
+    positions = [m.start() for m in re.finditer(word, html, re.I)]
+    print(word, "出现次数:", len(positions))
