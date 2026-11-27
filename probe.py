@@ -4,12 +4,11 @@ from collections import Counter
 BASE = "https://web-data.api.hk01.com/v2/feed/category/"
 
 CATEGORIES = {
-    "即时中国": 2,
-    "北上广东": 14,
-    "艺文中国": 4,
-    "中国观察": 5,
+    "即时中国": 364,
     "大国小事": 366,
     "台湾新闻": 367,
+    "艺文中国": 369,
+    "中国观察": 458,
 }
 
 headers = {
@@ -40,15 +39,14 @@ for name, cid in CATEGORIES.items():
 
         for entry in items:
             a = entry.get("data", entry)
-            main = a.get("mainCategory", "未知")
-            counter[main] += 1
+            counter[a.get("mainCategory", "未知")] += 1
 
         print("文章主分类统计:")
         for category, count in counter.most_common():
             print(f"  {category}: {count}")
 
-        print("\n前3篇文章:")
-        for entry in items[:3]:
+        print("\n前5篇文章:")
+        for entry in items[:5]:
             a = entry.get("data", entry)
             print("- 标题:", a.get("title"))
             print("  主分类:", a.get("mainCategory"))
