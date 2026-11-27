@@ -1,56 +1,61 @@
+
 import requests
-from collections import Counter
+import json
 
 BASE = "https://web-data.api.hk01.com/v2/feed/category/"
 
 CATEGORIES = {
-    "即时中国": 364,
-    "大国小事": 366,
-    "台湾新闻": 367,
-    "艺文中国": 369,
-    "中国观察": 458,
+    "即时中国": (364, "即時中國"),
+    "大国小事": (366, "大國小事"),
+    "台湾新闻": (367, "台灣新聞"),
+    "艺文中国": (369, "藝文中國"),
+    "中国观察": (458, "中國觀察"),
 }
 
-headers = {
+HEADERS = {
     "User-Agent": "Mozilla/5.0",
     "Accept": "application/json",
 }
 
-for name, cid in CATEGORIES.items():
-    print("\n" + "=" * 50)
-    print(f"测试栏目: {name} | ID: {cid}")
+for name, (cid, expected) in CATEGORIES.items():
+    print("\n" + "=" * 60)
+    print(f"栏目: {name} | ID: {cid}")
 
     try:
         r = requests.get(
             f"{BASE}{cid}?bucketId=00000",
-            headers=headers,
+            headers=HEADERS,
             timeout=25,
         )
-        print("HTTP状态:", r.status_code)
         r.raise_for_status()
-
         data = r.json()
+
         items = data.get("items", [])
-
-        print("文章数量:", len(items))
-        print("nextOffset:", data.get("nextOffset"))
-
-        counter = Counter()
+        article = None
 
         for entry in items:
             a = entry.get("data", entry)
-            counter[a.get("mainCategory", "未知")] += 1
+            if a.get("mainCategory") == expected:
+                article = a
+                break
 
-        print("文章主分类统计:")
-        for category, count in counter.most_common():
-            print(f"  {category}: {count}")
+        if not article:
+            print("没有找到符合分类的文章")
+            continue
 
-        print("\n前5篇文章:")
-        for entry in items[:5]:
-            a = entry.get("data", entry)
-            print("- 标题:", a.get("title"))
-            print("  主分类:", a.get("mainCategory"))
-            print("  链接:", a.get("canonicalUrl") or a.get("publishUrl"))
+        print("\n文章标题:", article.get("title"))
+        print("\n字段总览:")
+
+        for key, value in article.items():
+            if isinstance(value, (dict, list)):
+                output = json.dumps(
+                    value, ensure_ascii=False, default=str
+                )
+            else:
+                output = str(value)
+
+            print(f"\n[{key}]")
+            print(output[:1200])
 
     except Exception as e:
         print("错误:", repr(e))
