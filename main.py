@@ -1,236 +1,212 @@
 import requests
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from email.utils import format_datetime
-import re
-import html
+from html.parser import HTMLParser
+from html import unescape
 
-API_URL = "https://web-data.api.hk01.com/v2/feed/category/0?bucketId=00000"
+BASE = "https://web-data.api.hk01.com/v2/feed/category/"
 
-RSS_TITLE = "香港01｜中国新闻"
-RSS_LINK = "https://www.hk01.com/"
-RSS_DESCRIPTION = "香港01中国栏目新闻自动更新"
-RSS_FILE = "feed.xml"
-
-# 中国频道所属子栏目
-CHINA_CHANNELS = {
-    "即時中國",
-    "大國小事",
-    "北上廣東",
-    "藝文中國",
-    "中國觀察",
-    "台灣新聞",
-    "即时中国",
-    "大国小事",
-    "北上广东",
-    "艺文中国",
-    "中国观察",
-    "台湾新闻",
+CATEGORIES = {
+    "即時中國": (364, "即時中國"),
+    "大國小事": (366, "大國小事"),
+    "台灣新聞": (367, "台灣新聞"),
+    "藝文中國": (369, "藝文中國"),
+    "中國觀察": (458, "中國觀察"),
 }
 
+HEADERS = {
+    "User-Agent": "Mozilla/5.0",
+    "Accept": "application/json",
+}
 
-def clean_html(text):
-    if not text:
-        return ""
-    text = html.unescape(str(text))
-    text = re.sub(r"<script.*?</script>", "", text, flags=re.I | re.S)
-    text = re.sub(r"<style.*?</style>", "", text, flags=re.I | re.S)
-    text = re.sub(r"<[^>]+>", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
+class TextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
 
+    def handle_data(self, data):
+        self.parts.append(data)
 
-def get_text(data, keys):
-    for key in keys:
-        value = data.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
+    def get_text(self):
+        return " ".join(self.parts)
 
-
-def get_categories(article):
-    names = set()
-
-    main_category = article.get("mainCategory")
-    if isinstance(main_category, str):
-        names.add(main_category.strip())
-
-    for category in article.get("categories", []):
-        if isinstance(category, dict):
-            name = category.get("publishName") or category.get("name")
-            if name:
-                names.add(str(name).strip())
-
-    zone = article.get("zone")
-    if isinstance(zone, dict):
-        name = zone.get("publishName") or zone.get("name")
-        if name:
-            names.add(str(name).strip())
-
-    return names
-
-
-def is_china_article(article):
-    return bool(get_categories(article) & CHINA_CHANNELS)
-
-
-def parse_date(value):
+def clean_text(value):
     if not value:
-        return None
-
+        return ""
+    parser = TextExtractor()
     try:
-        if isinstance(value, (int, float)):
-            # Unix timestamp
-            if value > 100000000000:
-                value = value / 1000
-            return datetime.fromtimestamp(value, timezone.utc)
-
-        if isinstance(value, str):
-            value = value.strip()
-
-            # Unix timestamp stored as text
-            if value.isdigit():
-                number = int(value)
-                if number > 100000000000:
-                    number = number / 1000
-                return datetime.fromtimestamp(number, timezone.utc)
-
-            # ISO date
-            return datetime.fromisoformat(
-                value.replace("Z", "+00:00")
-            ).astimezone(timezone.utc)
-
+        parser.feed(str(value))
+        text = parser.get_text()
     except Exception:
-        return None
+        text = str(value)
 
-    return None
+    text = unescape(text)
+    return " ".join(text.split()).strip()
 
-
-def main():
-    print("开始抓取香港01中国频道...")
-
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/132 Safari/537.36",
-        "Accept": "application/json",
-    }
-
-    response = requests.get(API_URL, headers=headers, timeout=30)
-    response.raise_for_status()
-    result = response.json()
-
-    raw_items = result.get("items", [])
-    print(f"API返回项目数：{len(raw_items)}")
-
-    articles = []
-
-    for entry in raw_items:
-        article = entry.get("data", {})
-        if not isinstance(article, dict):
-            continue
-
-        title = get_text(article, ["title", "metaTitle"])
-        link = get_text(article, ["canonicalUrl", "publishUrl"])
-
-        if not title or not link:
-            continue
-
-        articles.append(article)
-
-    print(f"有效新闻数：{len(articles)}")
-
-    # 显示 API 返回的栏目名称，方便核实分类
-    category_counts = {}
-    for article in articles:
-        for name in get_categories(article):
-            category_counts[name] = category_counts.get(name, 0) + 1
-
-    print("API栏目统计：")
-    for name, count in sorted(
-        category_counts.items(), key=lambda x: x[1], reverse=True
-    ):
-        print(f"  {name}: {count}")
-
-    # 只保留中国频道相关子栏目
-    china_articles = [
-        article for article in articles if is_china_article(article)
+def get_summary(article):
+    # 优先使用新闻摘要字段，避免摘要只是重复标题
+    fields = [
+        "summary",
+        "description",
+        "excerpt",
+        "intro",
+        "metaDescription",
+        "subtitle",
+        "content",
     ]
 
-    # 按链接去重
-    unique = []
+    for field in fields:
+        value = article.get(field)
+        if value:
+            text = clean_text(value)
+            if text:
+                return text[:1200]
+
+    return "点击标题阅读全文。"
+
+def get_url(article):
+    url = article.get("canonicalUrl") or article.get("publishUrl") or ""
+    if url.startswith("/"):
+        url = "https://www.hk01.com" + url
+    return url
+
+def get_date(article):
+    fields = [
+        "publishTime",
+        "publishDate",
+        "publishedAt",
+        "createdAt",
+        "updatedAt",
+        "timestamp",
+        "date",
+    ]
+
+    for field in fields:
+        value = article.get(field)
+        if value is None:
+            continue
+
+        try:
+            if isinstance(value, (int, float)):
+                if value > 100000000000:
+                    value = value / 1000
+                dt = datetime.fromtimestamp(value, timezone.utc)
+                return dt
+
+            if isinstance(value, str):
+                value = value.strip()
+                if value.isdigit():
+                    num = int(value)
+                    if num > 100000000000:
+                        num = num / 1000
+                    return datetime.fromtimestamp(num, timezone.utc)
+
+                dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt.astimezone(timezone.utc)
+
+        except Exception:
+            continue
+
+    return datetime.now(timezone.utc)
+
+def fetch_articles():
+    articles = []
     seen = set()
 
-    for article in china_articles:
-        link = get_text(article, ["canonicalUrl", "publishUrl"])
-        if link not in seen:
-            seen.add(link)
-            unique.append(article)
+    for category_name, (cid, expected_category) in CATEGORIES.items():
+        print(f"正在抓取: {category_name} ({cid})")
 
-    if not unique:
-        raise RuntimeError(
-            "没有识别到中国频道新闻。请查看上面的栏目统计，"
-            "确认实际栏目名称后再调整筛选规则。"
-        )
+        try:
+            response = requests.get(
+                f"{BASE}{cid}?bucketId=00000",
+                headers=HEADERS,
+                timeout=30,
+            )
+            response.raise_for_status()
 
-    print(f"中国栏目新闻数：{len(unique)}")
+            data = response.json()
+            items = data.get("items", [])
+            matched = 0
 
+            for entry in items:
+                article = entry.get("data", entry)
+
+                # 严格过滤，只保留目标主分类
+                if article.get("mainCategory") != expected_category:
+                    continue
+
+                title = clean_text(article.get("title"))
+                url = get_url(article)
+
+                if not title or not url or url in seen:
+                    continue
+
+                seen.add(url)
+                matched += 1
+
+                articles.append({
+                    "title": title,
+                    "url": url,
+                    "summary": get_summary(article),
+                    "category": category_name,
+                    "date": get_date(article),
+                })
+
+            print(f"  返回 {len(items)} 篇，符合分类 {matched} 篇")
+
+        except Exception as e:
+            print(f"  抓取失败: {e}")
+
+    # 按发布时间排序，最新在前
+    articles.sort(key=lambda x: x["date"], reverse=True)
+    return articles
+
+def build_rss(articles):
     rss = ET.Element("rss", version="2.0")
     channel = ET.SubElement(rss, "channel")
 
-    ET.SubElement(channel, "title").text = RSS_TITLE
-    ET.SubElement(channel, "link").text = RSS_LINK
-    ET.SubElement(channel, "description").text = RSS_DESCRIPTION
+    ET.SubElement(channel, "title").text = "香港01中国新闻"
+    ET.SubElement(channel, "link").text = "https://www.hk01.com/"
+    ET.SubElement(channel, "description").text = (
+        "香港01中国新闻 RSS：即时中国、大国小事、台湾新闻、艺文中国、中国观察"
+    )
     ET.SubElement(channel, "language").text = "zh-Hant"
-
-    ET.SubElement(channel, "lastBuildDate").text = format_datetime(
-        datetime.now(timezone.utc)
+    ET.SubElement(channel, "lastBuildDate").text = (
+        datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
     )
 
-    for article in unique[:50]:
-        title = get_text(article, ["title", "metaTitle"])
-        link = get_text(article, ["canonicalUrl", "publishUrl"])
-
-        summary = get_text(
-            article,
-            [
-                "description",
-                "summary",
-                "excerpt",
-                "intro",
-                "metaDescription",
-                "content",
-            ],
-        )
-
-        published = (
-            article.get("publishedAt")
-            or article.get("publishTime")
-            or article.get("publishDate")
-            or article.get("createdAt")
-        )
-
+    for article in articles:
         item = ET.SubElement(channel, "item")
-        ET.SubElement(item, "title").text = clean_html(title)
-        ET.SubElement(item, "link").text = link
-        ET.SubElement(item, "guid", isPermaLink="true").text = link
 
-        ET.SubElement(item, "description").text = (
-            clean_html(summary) if summary else clean_html(title)
+        ET.SubElement(item, "title").text = article["title"]
+        ET.SubElement(item, "link").text = article["url"]
+        ET.SubElement(item, "guid", isPermaLink="true").text = article["url"]
+        ET.SubElement(item, "description").text = article["summary"]
+        ET.SubElement(item, "category").text = article["category"]
+        ET.SubElement(item, "pubDate").text = (
+            article["date"].strftime("%a, %d %b %Y %H:%M:%S GMT")
         )
 
-        date = parse_date(published)
-        if date:
-            ET.SubElement(item, "pubDate").text = format_datetime(date)
+    tree = ET.ElementTree(rss)
+    ET.indent(tree, space="  ")
 
-        category_names = sorted(get_categories(article))
-        if category_names:
-            ET.SubElement(item, "category").text = category_names[0]
-
-    ET.ElementTree(rss).write(
-        RSS_FILE, encoding="utf-8", xml_declaration=True
+    tree.write(
+        "feed.xml",
+        encoding="utf-8",
+        xml_declaration=True,
     )
 
-    print(f"RSS生成成功：{RSS_FILE}")
-    print(f"写入新闻数：{min(len(unique), 50)}")
+def main():
+    articles = fetch_articles()
+    print(f"\n合并去重后文章总数: {len(articles)}")
 
+    if not articles:
+        raise RuntimeError("没有抓取到符合条件的中国新闻，停止生成 RSS")
+
+    build_rss(articles)
+    print("RSS 已生成: feed.xml")
 
 if __name__ == "__main__":
     main()
